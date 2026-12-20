@@ -3,9 +3,10 @@
 <html lang="nl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#f5f6fa">
-<title>Momo</title>
+<title>Momo Mobile</title>
+
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{
@@ -16,13 +17,16 @@ body{
 .device{
  width:min(96vw,520px);aspect-ratio:1;background:#fff;
  border-radius:34%;display:flex;align-items:center;
- justify-content:center;box-shadow:0 15px 40px #0003
+ justify-content:center;box-shadow:0 15px 40px #0003;
 }
 .screen{
  width:78%;height:78%;border:7px solid #252b3b;
- border-radius:50%;overflow:hidden;background:#f5f7fb
+ border-radius:50%;overflow:hidden;background:#f5f7fb;
 }
-#view{height:100%;overflow-y:auto;padding:17px;scrollbar-width:none}
+#view{
+ height:100%;overflow-y:auto;padding:17px;
+ scrollbar-width:none;touch-action:pan-y
+}
 #view::-webkit-scrollbar{display:none}
 .top{display:flex;justify-content:space-between;font-size:11px}
 .clock{text-align:center;font-size:36px;font-weight:bold;margin-top:12px}
@@ -52,7 +56,7 @@ button{font-family:inherit;cursor:pointer}
  background:#fce5e5;color:#a52c2c;margin:5px 0
 }
 button:disabled{opacity:.5;cursor:wait}
-input,select{
+input{
  width:100%;padding:10px;border:1px solid #d5dbea;
  border-radius:12px;margin:5px 0;font:inherit
 }
@@ -71,16 +75,35 @@ input,select{
 #screen.night .tile,#screen.night .card,#screen.night .chat{
  background:#293249;color:white
 }
-#screen.night input,#screen.night select{
- background:#293249;color:white
-}
+#screen.night input{background:#293249;color:white}
 #screen.night .back{background:#39445d;color:white}
 #screen.night .danger{background:#583434;color:white}
-svg{max-width:100%}
+.chart-wrap{
+ width:100%;overflow:hidden;margin-top:10px
+}
+.chart-wrap svg{width:100%;height:auto;display:block}
+.chart-labels{
+ display:flex;justify-content:space-between;
+ font-size:9px;color:#7a8292;margin-top:4px
+}
+.weather-stat{
+ display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px
+}
+.weather-stat .card{text-align:center}
+.weather-stat strong{font-size:20px;display:block;margin-top:5px}
+.hour-list{
+ max-height:150px;overflow-y:auto;margin-top:10px
+}
+.hour-row{
+ display:flex;justify-content:space-between;
+ padding:6px 3px;border-bottom:1px solid #ddd;
+ font-size:11px
+}
+#screen.night .hour-row{border-color:#48536b}
 </style>
 </head>
-<body>
 
+<body>
 <div class="device">
  <div class="screen" id="screen">
   <div id="view"></div>
@@ -90,12 +113,12 @@ svg{max-width:100%}
 <script>
 "use strict";
 
-/* INSTELLINGEN */
+/* AI-VERBINDING */
 const MOMO_API_URL =
  "https://momo-ai.paulienbellen.workers.dev";
 
+/* CHATGEHEUGEN */
 const CHAT_KEY = "momo-chat-history";
-const AGENDA_KEY = "momo-agenda";
 const MAX_HISTORY = 30;
 const MAX_SEND = 12;
 
@@ -103,61 +126,64 @@ const view = document.getElementById("view");
 const screen = document.getElementById("screen");
 
 let page = "home";
-let previousPage = "home";
+let pageHistory = [];
 let recognition = null;
 let listening = false;
 let sending = false;
-
-/* CHATGEHEUGEN */
 let chatHistory = [];
 
-try{
- const saved = JSON.parse(localStorage.getItem(CHAT_KEY) || "[]");
- if(Array.isArray(saved)){
-  chatHistory = saved.filter(m =>
-   m && ["user","assistant"].includes(m.role) &&
-   typeof m.content === "string"
-  ).slice(-MAX_HISTORY);
+/* CHAT LADEN */
+function loadChat(){
+ try{
+  const saved = JSON.parse(localStorage.getItem(CHAT_KEY) || "[]");
+
+  if(Array.isArray(saved)){
+   chatHistory = saved.filter(m =>
+    m && ["user","assistant"].includes(m.role) &&
+    typeof m.content === "string"
+   ).slice(-MAX_HISTORY);
+  }
+ }catch(e){
+  chatHistory = [];
  }
-}catch(e){
- chatHistory = [];
 }
 
 function saveChat(){
- localStorage.setItem(CHAT_KEY,JSON.stringify(chatHistory.slice(-MAX_HISTORY)));
+ try{
+  localStorage.setItem(
+   CHAT_KEY,
+   JSON.stringify(chatHistory.slice(-MAX_HISTORY))
+  );
+ }catch(e){
+  console.error("Geheugen opslaan:",e);
+ }
 }
 
-/* AGENDA */
+loadChat();
+
+/* AGENDA LADEN */
 let agenda = [];
 
 try{
- agenda = JSON.parse(localStorage.getItem(AGENDA_KEY) || "[]");
+ agenda = JSON.parse(localStorage.getItem("momo-agenda") || "[]");
  if(!Array.isArray(agenda)) agenda = [];
 }catch(e){
  agenda = [];
 }
 
-function saveAgenda(){
- localStorage.setItem(AGENDA_KEY,JSON.stringify(agenda));
-}
-
-/* WHATSAPP-INSTELLINGEN */
-let whatsappEnabled =
- localStorage.getItem("momo-whatsapp") === "true";
-
-let readAloudAllowed =
- localStorage.getItem("momo-read-aloud") === "true";
-
-/* ALGEMENE FUNCTIES */
+/* KLOK EN DATUM */
 function clock(){
  return new Date().toLocaleTimeString("nl-BE",{
-  hour:"2-digit",minute:"2-digit"
+  hour:"2-digit",
+  minute:"2-digit"
  });
 }
 
 function date(){
  return new Date().toLocaleDateString("nl-BE",{
-  weekday:"long",day:"numeric",month:"long"
+  weekday:"long",
+  day:"numeric",
+  month:"long"
  });
 }
 
@@ -171,21 +197,28 @@ function back(){
  return `<button class="back" onclick="goBack()">← Terug</button>`;
 }
 
+/* PAGINA-NAVIGATIE */
 function goBack(){
- show("home");
+ const previous = pageHistory.pop() || "home";
+ show(previous,false);
 }
 
-function show(next){
- if(next !== page) previousPage = page;
+function show(next,pushHistory=true){
+ if(next === page) return;
+
+ if(pushHistory){
+  pageHistory.push(page);
+ }
+
  page = next;
 
- if(next==="home") home();
- if(next==="assistant") assistant();
- if(next==="agenda") agendaPage();
- if(next==="weather") weather();
- if(next==="settings") settings();
- if(next==="notifications") notifications();
- if(next==="sleep") sleep();
+ if(next === "home") home();
+ if(next === "assistant") assistant();
+ if(next === "agenda") agendaPage();
+ if(next === "weather") weather();
+ if(next === "settings") settings();
+ if(next === "notifications") notifications();
+ if(next === "sleep") sleep();
 
  view.scrollTop = 0;
 }
@@ -193,6 +226,7 @@ function show(next){
 /* STARTSCHERM */
 function home(){
  screen.onclick = null;
+
  view.innerHTML = `
  ${header()}
  <div class="clock">${clock()}</div>
@@ -200,39 +234,71 @@ function home(){
  <div class="face">◕‿◕</div>
  <h1 style="text-align:center">Hallo! Ik ben Momo.</h1>
  <p style="text-align:center">Wat zullen we doen?</p>
+
  <div class="tiles">
-  <button class="tile" onclick="show('assistant')"><span>🎙️</span>Praat met Momo</button>
-  <button class="tile" onclick="show('weather')"><span>🌤️</span>Weer</button>
-  <button class="tile" onclick="show('agenda')"><span>📅</span>Agenda</button>
-  <button class="tile" onclick="show('notifications')"><span>🔔</span>Meldingen</button>
-  <button class="tile" onclick="show('settings')"><span>⚙️</span>Instellingen</button>
-  <button class="tile" onclick="show('sleep')"><span>🌙</span>Slaapstand</button>
+  <button class="tile" onclick="show('assistant')">
+   <span>🎙️</span>Praat met Momo
+  </button>
+  <button class="tile" onclick="show('weather')">
+   <span>🌤️</span>Weer
+  </button>
+  <button class="tile" onclick="show('agenda')">
+   <span>📅</span>Agenda
+  </button>
+  <button class="tile" onclick="show('notifications')">
+   <span>🔔</span>Meldingen
+  </button>
+  <button class="tile" onclick="show('settings')">
+   <span>⚙️</span>Instellingen
+  </button>
+  <button class="tile" onclick="show('sleep')">
+   <span>🌙</span>Slaapstand
+  </button>
  </div>`;
 }
 
 /* ASSISTENT */
 function assistant(){
  screen.onclick = null;
+
  view.innerHTML = `
  ${header()}${back()}
  <h1>💬 Praat met Momo</h1>
  <div class="face">◕ᴗ◕</div>
  <div id="messages"></div>
- <input id="question" placeholder="Typ hier je bericht..." enterkeyhint="send">
- <button class="action" id="sendButton" onclick="send()">Versturen</button>
- <button class="danger" onclick="clearMemory()">🗑️ Geheugen wissen</button>
+
+ <input id="question"
+  placeholder="Typ hier je bericht..."
+  enterkeyhint="send">
+
+ <button class="action" id="sendButton" onclick="send()">
+  Versturen
+ </button>
+
+ <button class="danger" onclick="clearMemory()">
+  🗑️ Geheugen wissen
+ </button>
+
  <button class="mic" id="mic" onclick="toggleMic()">🎙️</button>
- <p id="micStatus" class="small">Druk om te beginnen met praten.</p>
- <p class="small">Je microfoon start alleen wanneer je op de knop drukt.</p>
+
+ <p id="micStatus" class="small">
+  Druk om te beginnen met praten.
+ </p>
+ <p class="small">
+  Je microfoon start alleen wanneer je op de knop drukt.
+ </p>
+ <p class="small">⭐ Verbinding via Momo AI</p>
+ <p class="small">🧠 Chatgeheugen op dit toestel</p>
  `;
 
  renderChat();
 
  document.getElementById("question").addEventListener("keydown",e=>{
-  if(e.key==="Enter") send();
+  if(e.key === "Enter") send();
  });
 }
 
+/* BERICHTEN TONEN */
 function addMessage(name,text){
  const box = document.getElementById("messages");
  if(!box) return;
@@ -240,6 +306,7 @@ function addMessage(name,text){
  const item = document.createElement("div");
  item.className = "chat";
  item.textContent = name + ": " + text;
+
  box.appendChild(item);
  view.scrollTop = view.scrollHeight;
 }
@@ -250,27 +317,53 @@ function renderChat(){
 
  box.innerHTML = "";
 
- if(!chatHistory.length){
+ if(chatHistory.length === 0){
   addMessage("Momo","Hallo! Ik ben er. Wat wil je weten?");
   return;
  }
 
  chatHistory.forEach(m=>{
-  addMessage(m.role==="user"?"Jij":"Momo",m.content);
+  addMessage(
+   m.role === "user" ? "Jij" : "Momo",
+   m.content
+  );
  });
 }
 
+/* GEHEUGEN WISSEN */
 function clearMemory(){
- if(sending) return;
+ if(sending){
+  alert("Wacht tot Momo klaar is met antwoorden.");
+  return;
+ }
 
  if(!confirm("Wil je alle opgeslagen gesprekken wissen?")) return;
 
  chatHistory = [];
  localStorage.removeItem(CHAT_KEY);
  renderChat();
+
+ alert("Het chatgeheugen is gewist!");
 }
 
-/* AI VERBINDING */
+/* AGENDA-INFORMATIE VOOR MOMO */
+function getAgendaContext(){
+ if(!agenda.length) return "";
+
+ const items = agenda.map(item=>{
+  const when = item.date
+   ? new Date(item.date).toLocaleString("nl-BE")
+   : "Geen tijd ingesteld";
+
+  return "- " + item.text + " (" + when + ")";
+ });
+
+ return "\n\nDit zijn de herinneringen in mijn agenda:\n" +
+  items.join("\n") +
+  "\nGebruik deze informatie als ze relevant is voor de vraag.";
+}
+
+/* AI BERICHT VERSTUREN */
 async function send(){
  const input = document.getElementById("question");
  const button = document.getElementById("sendButton");
@@ -285,7 +378,7 @@ async function send(){
  addMessage("Jij",question);
 
  sending = true;
- button.disabled = true;
+ if(button) button.disabled = true;
 
  const typing = document.createElement("div");
  typing.className = "chat";
@@ -294,27 +387,14 @@ async function send(){
  box.appendChild(typing);
 
  try{
-  const agendaContext = agenda
-   .filter(item=>item.date)
-   .sort((a,b)=>new Date(a.date)-new Date(b.date))
-   .slice(0,20)
-   .map(item=>"- "+item.text+": "+
-    new Date(item.date).toLocaleString("nl-BE"))
-   .join("\n");
+  const agendaContext = getAgendaContext();
 
   const messages = [
-   ...chatHistory.slice(-(MAX_SEND-3)),
+   ...chatHistory,
    {
     role:"user",
-    content:"Actuele agenda:\n"+
-     (agendaContext || "Geen afspraken.")+
-     "\nGebruik deze informatie bij vragen over afspraken. Verzin niets."
-   },
-   {
-    role:"assistant",
-    content:"Ik houd rekening met de agenda."
-   },
-   {role:"user",content:question}
+    content:question + agendaContext
+   }
   ].slice(-MAX_SEND);
 
   const response = await fetch(MOMO_API_URL,{
@@ -324,18 +404,21 @@ async function send(){
   });
 
   let data;
+
   try{
    data = await response.json();
   }catch(e){
-   throw new Error("De server stuurde geen geldige reactie.");
+   throw new Error("De server stuurde geen geldige JSON terug.");
   }
 
   if(!response.ok){
-   throw new Error(data.error || "Serverfout HTTP "+response.status);
+   throw new Error(
+    data.error || "Serverfout HTTP " + response.status
+   );
   }
 
-  if(typeof data.answer!=="string" || !data.answer.trim()){
-   throw new Error("Geen AI-antwoord ontvangen.");
+  if(typeof data.answer !== "string" || !data.answer.trim()){
+   throw new Error("De server stuurde geen AI-antwoord.");
   }
 
   const answer = data.answer.trim();
@@ -348,14 +431,24 @@ async function send(){
   chatHistory = chatHistory.slice(-MAX_HISTORY);
   saveChat();
 
-  document.getElementById("momo-typing")?.remove();
+  const oldTyping = document.getElementById("momo-typing");
+  if(oldTyping) oldTyping.remove();
+
   addMessage("Momo",answer);
   speak(answer);
 
  }catch(error){
-  console.error(error);
-  document.getElementById("momo-typing")?.remove();
-  addMessage("Momo","Oei! Er ging iets mis: "+error.message);
+  console.error("Momo AI fout:",error);
+
+  const oldTyping = document.getElementById("momo-typing");
+  if(oldTyping) oldTyping.remove();
+
+  addMessage(
+   "Momo",
+   "Oei! Er ging iets mis.\nFoutmelding: " +
+   (error.message || "Onbekende fout")
+  );
+
  }finally{
   sending = false;
   if(button) button.disabled = false;
@@ -372,9 +465,13 @@ function speak(text){
  utterance.lang = "nl-NL";
  utterance.rate = 0.88;
  utterance.pitch = 1;
+ utterance.volume = 0.85;
 
  const voices = window.speechSynthesis.getVoices();
- const voice = voices.find(v=>v.lang.toLowerCase().startsWith("nl"));
+ const voice = voices.find(v =>
+  v.lang.toLowerCase().startsWith("nl")
+ );
+
  if(voice) utterance.voice = voice;
 
  window.speechSynthesis.speak(utterance);
@@ -388,7 +485,8 @@ function toggleMic(){
  if(!status || !button) return;
 
  if(!window.isSecureContext){
-  status.textContent = "Gebruik een HTTPS-webpagina voor de microfoon.";
+  status.textContent =
+   "Gebruik een HTTPS-webpagina voor de microfoon.";
   return;
  }
 
@@ -396,7 +494,8 @@ function toggleMic(){
                    window.webkitSpeechRecognition;
 
  if(!SpeechAPI){
-  status.textContent = "Spraakherkenning is niet beschikbaar.";
+  status.textContent =
+   "Spraakherkenning is niet beschikbaar.";
   return;
  }
 
@@ -419,6 +518,7 @@ function toggleMic(){
  recognition.onresult = event=>{
   const words = event.results[0][0].transcript;
   const input = document.getElementById("question");
+
   if(input){
    input.value = words;
    send();
@@ -426,7 +526,15 @@ function toggleMic(){
  };
 
  recognition.onerror = event=>{
-  status.textContent = "Microfoonfout: "+event.error;
+  const errors = {
+   "not-allowed":"Geef toestemming voor de microfoon.",
+   "no-speech":"Ik hoorde niets. Probeer opnieuw.",
+   "network":"Er is een netwerkprobleem.",
+   "audio-capture":"Ik vind geen microfoon."
+  };
+
+  status.textContent =
+   errors[event.error] || "Microfoonfout: " + event.error;
  };
 
  recognition.onend = ()=>{
@@ -434,52 +542,71 @@ function toggleMic(){
   button.textContent = "🎙️";
  };
 
- try{recognition.start();}
- catch(e){status.textContent="Probeer opnieuw.";}
+ try{
+  recognition.start();
+ }catch(e){
+  status.textContent =
+   "Probeer opnieuw op de microfoon te drukken.";
+ }
 }
 
 /* AGENDA */
+function saveAgenda(){
+ try{
+  localStorage.setItem("momo-agenda",JSON.stringify(agenda));
+ }catch(e){
+  alert("De agenda kon niet worden opgeslagen.");
+ }
+}
+
 function agendaPage(){
  screen.onclick = null;
+
  view.innerHTML = `
  ${header()}${back()}
  <h1>📅 Mijn agenda</h1>
+
  <div class="card">
-  <h2>Nieuwe afspraak</h2>
-  <input id="eventText" placeholder="Wat moet ik onthouden?">
+  <h2>Nieuwe herinnering</h2>
+
+  <input id="eventText"
+   placeholder="Wat moet ik onthouden?">
+
   <input id="eventDate" type="datetime-local">
-  <button class="action" onclick="addEvent()">➕ Bewaren</button>
+
+  <button class="action" onclick="addEvent()">
+   Bewaren
+  </button>
  </div>
- <div class="card">
-  <h2>Mijn overzicht</h2>
-  <select id="agendaFilter" onchange="renderEvents()">
-   <option value="all">Alle afspraken</option>
-   <option value="today">Vandaag</option>
-   <option value="tomorrow">Morgen</option>
-  </select>
- </div>
- <h2>📌 Afspraken</h2>
+
+ <h2>Mijn herinneringen</h2>
  <div id="events"></div>
- <p class="small">Je agenda wordt op dit toestel bewaard.</p>
+
+ <p class="small">
+  Je agenda wordt op dit toestel bewaard.
+ </p>
  `;
+
  renderEvents();
 }
 
 function addEvent(){
- const text = document.getElementById("eventText").value.trim();
- const dateValue = document.getElementById("eventDate").value;
+ const text =
+  document.getElementById("eventText").value.trim();
 
- if(!text){alert("Vul een afspraak in.");return;}
- if(!dateValue){alert("Kies een datum en uur.");return;}
+ const dateValue =
+  document.getElementById("eventDate").value;
 
- const eventDate = new Date(dateValue);
-
- if(Number.isNaN(eventDate.getTime()) || eventDate<=new Date()){
-  alert("Kies een tijdstip in de toekomst.");
+ if(!text){
+  alert("Vul een herinnering in.");
   return;
  }
 
- agenda.push({text,date:dateValue,reminded:false});
+ agenda.push({
+  text:text,
+  date:dateValue
+ });
+
  saveAgenda();
  agendaPage();
 }
@@ -490,31 +617,12 @@ function renderEvents(){
 
  box.innerHTML = "";
 
- const filter = document.getElementById("agendaFilter")?.value || "all";
-
- const today = new Date();
- today.setHours(0,0,0,0);
-
- const tomorrow = new Date(today);
- tomorrow.setDate(tomorrow.getDate()+1);
-
- const dayAfter = new Date(tomorrow);
- dayAfter.setDate(dayAfter.getDate()+1);
-
- const filtered = agenda.map((item,index)=>({...item,index}))
- .filter(item=>{
-  const d = new Date(item.date);
-  if(filter==="today") return d>=today && d<tomorrow;
-  if(filter==="tomorrow") return d>=tomorrow && d<dayAfter;
-  return true;
- }).sort((a,b)=>new Date(a.date)-new Date(b.date));
-
- if(!filtered.length){
-  box.textContent = "Geen afspraken gevonden. ⭐";
+ if(!agenda.length){
+  box.textContent = "Nog geen herinneringen.";
   return;
  }
 
- filtered.forEach(item=>{
+ agenda.forEach((item,index)=>{
   const card = document.createElement("div");
   card.className = "card";
 
@@ -522,16 +630,18 @@ function renderEvents(){
   title.textContent = item.text;
 
   const when = document.createElement("p");
-  when.textContent = new Date(item.date).toLocaleString("nl-BE");
+  when.textContent = item.date
+   ? new Date(item.date).toLocaleString("nl-BE")
+   : "Geen tijd ingesteld";
 
   const remove = document.createElement("button");
-  remove.className = "danger";
+  remove.className = "back";
   remove.textContent = "Verwijderen";
+
   remove.onclick = ()=>{
-   if(!confirm("Deze afspraak verwijderen?")) return;
-   agenda.splice(item.index,1);
+   agenda.splice(index,1);
    saveAgenda();
-   renderEvents();
+   agendaPage();
   };
 
   card.append(title,when,remove);
@@ -539,48 +649,38 @@ function renderEvents(){
  });
 }
 
-/* AGENDA HERINNERINGEN */
-function checkReminders(){
- const now = Date.now();
- let changed = false;
-
- agenda.forEach(item=>{
-  if(!item.date || item.reminded) return;
-
-  const difference = new Date(item.date).getTime()-now;
-
-  if(difference>=0 && difference<=5*60*1000){
-   alert("⭐ Momo herinnert je: "+item.text+" begint bijna!");
-   item.reminded = true;
-   changed = true;
-  }
- });
-
- if(changed) saveAgenda();
-}
-
-/* WEER MET TEMPERATUURGRAFIEK */
+/* WEER */
 function weather(){
  screen.onclick = null;
+
  view.innerHTML = `
  ${header()}${back()}
  <h1>🌤️ Het weer</h1>
+
  <div class="card" id="weatherBox">
-  <p>Bekijk de temperatuur voor de komende 24 uur.</p>
-  <button class="action" onclick="loadWeather()">🌡️ Temperatuur ophalen</button>
- </div>`;
+  <p>
+   Haal het actuele weer en de temperatuur voor de
+   komende 24 uur op.
+  </p>
+
+  <button class="action" onclick="loadWeather()">
+   Mijn weer ophalen
+  </button>
+ </div>
+ `;
 }
 
-async function loadWeather(){
+/* WEER OPHALEN */
+function loadWeather(){
  const box = document.getElementById("weatherBox");
  if(!box) return;
-
- box.textContent = "Het weer wordt opgehaald...";
 
  if(!navigator.geolocation){
   box.textContent = "Locatie wordt niet ondersteund.";
   return;
  }
+
+ box.textContent = "Je locatie en het weer worden opgehaald...";
 
  navigator.geolocation.getCurrentPosition(async pos=>{
   try{
@@ -588,69 +688,230 @@ async function loadWeather(){
    const lon = pos.coords.longitude;
 
    const url =
-    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m&forecast_days=2&timezone=auto`;
+    `https://api.open-meteo.com/v1/forecast` +
+    `?latitude=${lat}` +
+    `&longitude=${lon}` +
+    `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code` +
+    `&hourly=temperature_2m` +
+    `&forecast_days=2` +
+    `&timezone=auto`;
 
    const response = await fetch(url);
-   if(!response.ok) throw new Error("Weer niet beschikbaar");
 
-   const data = await response.json();
-   const times = data.hourly.time.slice(0,24);
-   const temps = data.hourly.temperature_2m.slice(0,24);
-
-   if(!temps.length || temps.some(t=>t===null)){
-    throw new Error("Geen temperatuurgegevens gevonden.");
+   if(!response.ok){
+    throw new Error("Weer niet beschikbaar");
    }
 
-   const min = Math.min(...temps);
-   const max = Math.max(...temps);
-   const range = Math.max(1,max-min);
+   const data = await response.json();
 
-   const width = 300;
-   const height = 145;
-   const left = 25;
-   const right = 10;
-   const top = 12;
-   const bottom = 25;
+   if(!data.current || !data.hourly){
+    throw new Error("Onvolledige weergegevens");
+   }
 
-   const points = temps.map((temp,i)=>{
-    const x = left+i/(temps.length-1)*(width-left-right);
-    const y = top+(max-temp)/range*(height-top-bottom);
-    return `${x},${y}`;
-   }).join(" ");
+   const current = data.current;
+   const times = data.hourly.time;
+   const temperatures = data.hourly.temperature_2m;
 
-   const labels = [0,6,12,18,23].map(i=>{
-    const x = left+i/(temps.length-1)*(width-left-right);
-    return `<text x="${x}" y="${height-5}" text-anchor="middle" font-size="10" fill="currentColor">${times[i].slice(11,16)}</text>`;
-   }).join("");
+   /* Zoek het eerstvolgende uur */
+   let startIndex = times.findIndex(t =>
+    t >= current.time
+   );
 
-   box.innerHTML = `
-    <h2>🌡️ Komende 24 uur</h2>
-    <p>Laagste temperatuur: <b>${min} °C</b></p>
-    <p>Hoogste temperatuur: <b>${max} °C</b></p>
-    <svg viewBox="0 0 ${width} ${height}" width="100%"
-     role="img" aria-label="Temperatuurgrafiek voor de komende 24 uur">
-     <line x1="${left}" y1="${top}" x2="${left}" y2="${height-bottom}" stroke="currentColor" opacity=".3"/>
-     <line x1="${left}" y1="${height-bottom}" x2="${width-right}" y2="${height-bottom}" stroke="currentColor" opacity=".3"/>
-     <polyline points="${points}" fill="none" stroke="#657fe7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-     ${temps.map((temp,i)=>{
-      const x = left+i/(temps.length-1)*(width-left-right);
-      const y = top+(max-temp)/range*(height-top-bottom);
-      return `<circle cx="${x}" cy="${y}" r="2.5" fill="#657fe7"/>`;
-     }).join("")}
-     ${labels}
-    </svg>
-    <p class="small">Voorspelling per uur volgens jouw lokale tijd.</p>
-    <button class="action" onclick="loadWeather()">↻ Vernieuwen</button>
-   `;
-  }catch(error){
-   box.textContent = "Het weer ophalen is niet gelukt: "+error.message;
+   if(startIndex < 0) startIndex = 0;
+
+   const hours = times.slice(startIndex,startIndex+24);
+   const temps = temperatures.slice(startIndex,startIndex+24);
+
+   if(hours.length < 2 || temps.length < 2){
+    throw new Error("Er zijn niet genoeg uurgegevens.");
+   }
+
+   renderWeather(box,current,hours,temps);
+
+  }catch(e){
+   console.error("Weerfout:",e);
+   box.textContent =
+    "Het weer kon niet worden opgehaald. Probeer opnieuw.";
   }
  },()=>{
-  box.textContent = "Geef toestemming voor je locatie om het weer te bekijken.";
+  box.textContent =
+   "Locatietoestemming geweigerd. Geef toestemming en probeer opnieuw.";
  });
 }
 
-/* WHATSAPP VOORBEREIDING */
+/* WEERGRAFIEK MAKEN */
+function renderWeather(box,current,hours,temps){
+ box.innerHTML = "";
+
+ const title = document.createElement("h2");
+ title.textContent = "Nu bij jou";
+
+ const temp = document.createElement("p");
+ temp.textContent =
+  "Temperatuur: " + current.temperature_2m + " °C";
+
+ const feels = document.createElement("p");
+ feels.textContent =
+  "Gevoelstemperatuur: " +
+  current.apparent_temperature + " °C";
+
+ const humidity = document.createElement("p");
+ humidity.textContent =
+  "Luchtvochtigheid: " +
+  current.relative_humidity_2m + "%";
+
+ box.append(title,temp,feels,humidity);
+
+ const validTemps = temps.filter(t =>
+  typeof t === "number" && Number.isFinite(t)
+ );
+
+ if(!validTemps.length) return;
+
+ const lowest = Math.min(...validTemps);
+ const highest = Math.max(...validTemps);
+
+ const stats = document.createElement("div");
+ stats.className = "weather-stat";
+
+ stats.innerHTML = `
+  <div class="card">
+   <span>❄️ Laagste temperatuur</span>
+   <strong>${lowest} °C</strong>
+  </div>
+  <div class="card">
+   <span>☀️ Hoogste temperatuur</span>
+   <strong>${highest} °C</strong>
+  </div>
+ `;
+
+ box.appendChild(stats);
+
+ const graphTitle = document.createElement("h2");
+ graphTitle.textContent = "Temperatuur komende 24 uur";
+ box.appendChild(graphTitle);
+
+ const chart = document.createElement("div");
+ chart.className = "chart-wrap";
+
+ const width = 320;
+ const height = 145;
+ const padLeft = 27;
+ const padRight = 9;
+ const padTop = 15;
+ const padBottom = 20;
+
+ const minTemp = Math.floor(lowest - 1);
+ const maxTemp = Math.ceil(highest + 1);
+ const range = Math.max(1,maxTemp-minTemp);
+
+ const points = [];
+
+ temps.forEach((value,index)=>{
+  if(typeof value !== "number" || !Number.isFinite(value)){
+   return;
+  }
+
+  const x = padLeft +
+   (index / Math.max(1,temps.length-1)) *
+   (width-padLeft-padRight);
+
+  const y = padTop +
+   ((maxTemp-value)/range) *
+   (height-padTop-padBottom);
+
+  points.push({
+   x:x,
+   y:y,
+   value:value,
+   index:index
+  });
+ });
+
+ const line = points.map((point,index)=>
+  (index === 0 ? "M " : "L ") +
+  point.x.toFixed(1) + " " +
+  point.y.toFixed(1)
+ ).join(" ");
+
+ const gridLines = [0,0.5,1].map(fraction=>{
+  const y = padTop +
+   fraction*(height-padTop-padBottom);
+
+  const value = maxTemp-fraction*range;
+
+  return `
+   <line x1="${padLeft}" y1="${y}"
+    x2="${width-padRight}" y2="${y}"
+    stroke="#d9dfeb" stroke-width="1"
+    stroke-dasharray="3 3"/>
+   <text x="2" y="${y+3}"
+    font-size="9" fill="#7a8292">
+    ${value.toFixed(0)}°
+   </text>
+  `;
+ }).join("");
+
+ const circles = points.map(point=>`
+  <circle cx="${point.x}" cy="${point.y}"
+   r="2.8" fill="#657fe7"/>
+ `).join("");
+
+ chart.innerHTML = `
+  <svg viewBox="0 0 ${width} ${height}"
+   role="img"
+   aria-label="Temperatuurgrafiek voor de komende 24 uur">
+   ${gridLines}
+   <path d="${line}" fill="none"
+    stroke="#657fe7" stroke-width="3"
+    stroke-linecap="round"
+    stroke-linejoin="round"/>
+   ${circles}
+  </svg>
+
+  <div class="chart-labels">
+   <span>${hours[0].slice(11,16)}</span>
+   <span>${hours[Math.floor(hours.length/2)].slice(11,16)}</span>
+   <span>${hours[hours.length-1].slice(11,16)}</span>
+  </div>
+ `;
+
+ box.appendChild(chart);
+
+ const listTitle = document.createElement("h2");
+ listTitle.textContent = "Per uur";
+ box.appendChild(listTitle);
+
+ const list = document.createElement("div");
+ list.className = "hour-list";
+
+ hours.forEach((time,index)=>{
+  const row = document.createElement("div");
+  row.className = "hour-row";
+
+  const timeText = document.createElement("span");
+  timeText.textContent = time.slice(11,16);
+
+  const tempText = document.createElement("b");
+  tempText.textContent =
+   temps[index] === null || temps[index] === undefined
+    ? "Geen gegevens"
+    : temps[index] + " °C";
+
+  row.append(timeText,tempText);
+  list.appendChild(row);
+ });
+
+ box.appendChild(list);
+
+ const note = document.createElement("p");
+ note.className = "small";
+ note.textContent =
+  "Voorspelling via Open-Meteo. Temperaturen zijn verwachtingen.";
+ box.appendChild(note);
+}
+
+/* MELDINGEN */
 function notifications(){
  screen.onclick = null;
 
@@ -660,91 +921,70 @@ function notifications(){
 
  <div class="card">
   <h2>💬 WhatsApp</h2>
-  <p id="whatsappStatus"></p>
-  <button class="action" onclick="toggleWhatsApp()">WhatsApp aan / uit</button>
-  <hr>
+  <p>
+   Je telefoonmeldingen zijn nog niet gekoppeld.
+  </p>
+  <p>
+   Deze webpagina kan niet zomaar WhatsApp-berichten
+   of oproepen uitlezen.
+  </p>
+ </div>
+
+ <div class="card">
   <h2>🔊 Berichten voorlezen</h2>
-  <p>Momo vraagt eerst of hij het bericht mag voorlezen.</p>
-  <p id="readStatus"></p>
-  <button class="action" onclick="toggleReadAloud()">Voorleesinstelling aan / uit</button>
+  <p>
+   Later kan Momo eerst vragen of je een bericht
+   wilt laten voorlezen.
+  </p>
+  <p>
+   Daarvoor moet de verbinding met je telefoon
+   en Momo's hardware nog worden gemaakt.
+  </p>
  </div>
 
  <div class="card">
   <h2>📡 Bluetooth</h2>
-  <p>Het Momo-bordje is nog niet verbonden.</p>
-  <p class="small">Echte meldingen werken pas met de latere hardwareverbinding.</p>
+  <p>
+   De Bluetooth-verbinding wordt later toegevoegd
+   wanneer het ESP32-bordje klaar is.
+  </p>
  </div>
-
- <div class="card">
-  <h2>🧪 Test</h2>
-  <button class="action" onclick="testWhatsApp()">Test WhatsApp-melding</button>
- </div>`;
-
- updateNotificationPage();
-}
-
-function toggleWhatsApp(){
- whatsappEnabled = !whatsappEnabled;
- localStorage.setItem("momo-whatsapp",String(whatsappEnabled));
- updateNotificationPage();
-}
-
-function toggleReadAloud(){
- readAloudAllowed = !readAloudAllowed;
- localStorage.setItem("momo-read-aloud",String(readAloudAllowed));
- updateNotificationPage();
-}
-
-function updateNotificationPage(){
- const status = document.getElementById("whatsappStatus");
- const read = document.getElementById("readStatus");
-
- if(status){
-  status.textContent = whatsappEnabled
-   ? "WhatsApp-meldingen staan aan."
-   : "WhatsApp-meldingen staan uit.";
- }
-
- if(read){
-  read.textContent = readAloudAllowed
-   ? "Voorleesinstelling staat aan."
-   : "Voorleesinstelling staat uit.";
- }
-}
-
-function testWhatsApp(){
- if(!whatsappEnabled){
-  alert("Zet eerst WhatsApp-meldingen aan.");
-  return;
- }
-
- if(!readAloudAllowed){
-  speak("Je hebt een nieuw WhatsApp-bericht ontvangen. Wil je dat ik het voorlees?");
-  return;
- }
-
- speak("Je hebt een nieuw WhatsApp-bericht ontvangen. Dit is een testmelding.");
+ `;
 }
 
 /* INSTELLINGEN */
 function settings(){
  screen.onclick = null;
+
  view.innerHTML = `
  ${header()}${back()}
  <h1>⚙️ Instellingen</h1>
+
  <div class="card">
   <h2>🌙 Nachtmodus</h2>
-  <button class="action" onclick="screen.classList.toggle('night')">Aan / uit</button>
+  <button class="action"
+   onclick="screen.classList.toggle('night')">
+   Aan / uit
+  </button>
  </div>
+
  <div class="card">
   <h2>🔊 Stem testen</h2>
-  <button class="action" onclick="speak('Hallo! Ik ben Momo. Ik praat Nederlands.')">Test mijn stem</button>
+  <button class="action"
+   onclick="speak('Hallo! Ik ben Momo. Ik praat Nederlands.')">
+   Test mijn stem
+  </button>
  </div>
+
  <div class="card">
   <h2>📱 Over Momo</h2>
-  <p>Momo Mobile - jouw persoonlijke assistent.</p>
-  <p>Je agenda en chatgeschiedenis worden op dit toestel bewaard.</p>
- </div>`;
+  <p>Momo Mobile - telefoonversie.</p>
+  <p>
+   Je agenda en chatgeschiedenis worden lokaal
+   op dit toestel bewaard.
+  </p>
+ </div>
+ `;
 }
 
 /* SLAAPSTAND */
@@ -759,7 +999,8 @@ function sleep(){
   <div style="font-size:40px">🌙</div>
   <h1>Slaap lekker!</h1>
   <p>Tik op het scherm om Momo wakker te maken.</p>
- </div>`;
+ </div>
+ `;
 }
 
 /* KLOK BIJWERKEN */
@@ -768,18 +1009,22 @@ setInterval(()=>{
  const clockElement = document.querySelector(".clock");
 
  if(top){
-  top.innerHTML = "<b>⭐ MOMO</b><span>"+clock()+" · 🔋</span>";
+  top.innerHTML =
+   "<b>⭐ MOMO</b><span>" + clock() + " · 🔋</span>";
  }
 
  if(clockElement){
   clockElement.textContent = clock();
  }
+
+ const dateElement = document.querySelector(".date");
+ if(dateElement){
+  dateElement.textContent = date();
+ }
 },1000);
 
 /* START */
 home();
-checkReminders();
-setInterval(checkReminders,15000);
 
 </script>
 </body>
