@@ -3,7 +3,7 @@
 <html lang="nl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <meta name="theme-color" content="#f5f6fa">
 <title>Momo Mobile</title>
 
@@ -56,7 +56,7 @@ button{font-family:inherit;cursor:pointer}
  background:#fce5e5;color:#a52c2c;margin:5px 0
 }
 button:disabled{opacity:.5;cursor:wait}
-input{
+input,select{
  width:100%;padding:10px;border:1px solid #d5dbea;
  border-radius:12px;margin:5px 0;font:inherit
 }
@@ -75,7 +75,9 @@ input{
 #screen.night .tile,#screen.night .card,#screen.night .chat{
  background:#293249;color:white
 }
-#screen.night input{background:#293249;color:white}
+#screen.night input,#screen.night select{
+ background:#293249;color:white
+}
 #screen.night .back{background:#39445d;color:white}
 #screen.night .danger{background:#583434;color:white}
 </style>
@@ -109,6 +111,7 @@ let recognition = null;
 let listening = false;
 let sending = false;
 let chatHistory = [];
+let reminderTimer = null;
 
 /* CHAT LADEN */
 function loadChat(){
@@ -127,10 +130,7 @@ function loadChat(){
 
 function saveChat(){
  try{
-  localStorage.setItem(
-   CHAT_KEY,
-   JSON.stringify(chatHistory.slice(-MAX_HISTORY))
-  );
+  localStorage.setItem(CHAT_KEY,JSON.stringify(chatHistory.slice(-MAX_HISTORY)));
  }catch(e){
   console.error("Geheugen opslaan:",e);
  }
@@ -138,8 +138,9 @@ function saveChat(){
 
 loadChat();
 
-/* AGENDA */
+/* AGENDA LADEN */
 let agenda = [];
+
 try{
  agenda = JSON.parse(localStorage.getItem("momo-agenda") || "[]");
  if(!Array.isArray(agenda)) agenda = [];
@@ -147,6 +148,15 @@ try{
  agenda = [];
 }
 
+function saveAgenda(){
+ try{
+  localStorage.setItem("momo-agenda",JSON.stringify(agenda));
+ }catch(e){
+  console.error("Agenda opslaan:",e);
+ }
+}
+
+/* KLOK */
 function clock(){
  return new Date().toLocaleTimeString("nl-BE",{
   hour:"2-digit",minute:"2-digit"
@@ -233,7 +243,7 @@ function assistant(){
  });
 }
 
-/* BERICHTEN TONEN */
+/* BERICHTEN */
 function addMessage(name,text){
  const box = document.getElementById("messages");
  if(!box) return;
@@ -300,12 +310,31 @@ async function send(){
  box.appendChild(typing);
 
  try{
-  /*
-   * De volledige recente chatgeschiedenis wordt meegestuurd.
-   * De Worker moet het veld messages ondersteunen.
-   */
+  /* AGENDA-INFORMATIE VOOR MOMO */
+  const agendaContext = agenda
+   .filter(item => item.date)
+   .sort((a,b)=>new Date(a.date)-new Date(b.date))
+   .slice(0,20)
+   .map(item =>
+    "- " + item.text + ": " +
+    new Date(item.date).toLocaleString("nl-BE")
+   )
+   .join("\n");
+
   const messages = [
-   ...chatHistory,
+   ...chatHistory.slice(-(MAX_SEND-3)),
+   {
+    role:"user",
+    content:
+     "Actuele agenda van de gebruiker:\n" +
+     (agendaContext || "Er staan nog geen afspraken in de agenda.") +
+     "\nGebruik deze informatie bij vragen over afspraken. " +
+     "Verzin nooit afspraken."
+   },
+   {
+    role:"assistant",
+    content:"Ik houd rekening met de agenda-informatie."
+   },
    {role:"user",content:question}
   ].slice(-MAX_SEND);
 
@@ -324,9 +353,7 @@ async function send(){
   }
 
   if(!response.ok){
-   throw new Error(
-    data.error || "Serverfout HTTP " + response.status
-   );
+   throw new Error(data.error || "Serverfout HTTP " + response.status);
   }
 
   if(typeof data.answer !== "string" || !data.answer.trim()){
@@ -355,11 +382,8 @@ async function send(){
   const oldTyping = document.getElementById("momo-typing");
   if(oldTyping) oldTyping.remove();
 
-  addMessage(
-   "Momo",
-   "Oei! Er ging iets mis.\nFoutmelding: " +
-   (error.message || "Onbekende fout")
-  );
+  addMessage("Momo","Oei! Er ging iets mis. Foutmelding: " +
+   (error.message || "Onbekende fout"));
 
  }finally{
   sending = false;
@@ -456,17 +480,38 @@ function toggleMic(){
 /* AGENDA */
 function agendaPage(){
  screen.onclick = null;
+
  view.innerHTML = `
  ${header()}${back()}
  <h1>📅 Mijn agenda</h1>
+
  <div class="card">
-  <h2>Nieuwe herinnering</h2>
+  <h2>Nieuwe afspraak</h2>
   <input id="eventText" placeholder="Wat moet ik onthouden?">
   <input id="eventDate" type="datetime-local">
-  <button class="action" onclick="addEvent()">Bewaren</button>
+  <button class="action" onclick="addEvent()">➕ Bewaren</button>
  </div>
- <h2>Mijn herinneringen</h2>
- <div id="events"></div>`;
+
+ <div class="card">
+  <h2>Mijn overzicht</h2>
+  <select id="agendaFilter" onchange="renderEvents()">
+   <option value="all">Alle afspraken</option>
+   <option value="today">Vandaag</option>
+   <option value="tomorrow">Morgen</option>
+  </select>
+ </div>
+
+ <h2>📌 Afspraken</h2>
+ <div id="events"></div>
+
+ <p class="small">Je agenda wordt op dit toestel bewaard.</p>
+ `;
+
+ const input = document.getElementById("eventDate");
+ const now = new Date();
+ now.setMinutes(now.getMinutes()-now.getTimezoneOffset());
+ input.min = now.toISOString().slice(0,16);
+
  renderEvents();
 }
 
@@ -475,12 +520,29 @@ function addEvent(){
  const dateValue = document.getElementById("eventDate").value;
 
  if(!text){
-  alert("Vul een herinnering in.");
+  alert("Vul een afspraak in.");
   return;
  }
 
- agenda.push({text,date:dateValue});
- localStorage.setItem("momo-agenda",JSON.stringify(agenda));
+ if(!dateValue){
+  alert("Kies een datum en uur.");
+  return;
+ }
+
+ const eventDate = new Date(dateValue);
+
+ if(Number.isNaN(eventDate.getTime()) || eventDate <= new Date()){
+  alert("Kies een tijdstip in de toekomst.");
+  return;
+ }
+
+ agenda.push({
+  text,
+  date:dateValue,
+  reminded:false
+ });
+
+ saveAgenda();
  agendaPage();
 }
 
@@ -490,12 +552,37 @@ function renderEvents(){
 
  box.innerHTML = "";
 
- if(!agenda.length){
-  box.textContent = "Nog geen herinneringen.";
+ const filter = document.getElementById("agendaFilter")?.value || "all";
+
+ const today = new Date();
+ today.setHours(0,0,0,0);
+
+ const tomorrow = new Date(today);
+ tomorrow.setDate(tomorrow.getDate()+1);
+
+ const dayAfter = new Date(tomorrow);
+ dayAfter.setDate(dayAfter.getDate()+1);
+
+ const filtered = agenda
+  .map((item,index)=>({...item,index}))
+  .filter(item=>{
+   if(!item.date) return filter === "all";
+
+   const d = new Date(item.date);
+
+   if(filter === "today") return d >= today && d < tomorrow;
+   if(filter === "tomorrow") return d >= tomorrow && d < dayAfter;
+
+   return true;
+  })
+  .sort((a,b)=>new Date(a.date)-new Date(b.date));
+
+ if(!filtered.length){
+  box.textContent = "Geen afspraken gevonden. ⭐";
   return;
  }
 
- agenda.forEach((item,index)=>{
+ filtered.forEach(item=>{
   const card = document.createElement("div");
   card.className = "card";
 
@@ -503,23 +590,44 @@ function renderEvents(){
   title.textContent = item.text;
 
   const when = document.createElement("p");
-  when.textContent = item.date
-   ? new Date(item.date).toLocaleString("nl-BE")
-   : "Geen tijd ingesteld";
+  when.textContent = new Date(item.date).toLocaleString("nl-BE");
 
   const remove = document.createElement("button");
-  remove.className = "back";
+  remove.className = "danger";
   remove.textContent = "Verwijderen";
 
   remove.onclick = ()=>{
-   agenda.splice(index,1);
-   localStorage.setItem("momo-agenda",JSON.stringify(agenda));
-   agendaPage();
+   if(!confirm("Deze afspraak verwijderen?")) return;
+   agenda.splice(item.index,1);
+   saveAgenda();
+   renderEvents();
   };
 
   card.append(title,when,remove);
   box.appendChild(card);
  });
+}
+
+/* HERINNERINGEN */
+function checkReminders(){
+ const now = Date.now();
+ let changed = false;
+
+ agenda.forEach(item=>{
+  if(!item.date || item.reminded) return;
+
+  const eventTime = new Date(item.date).getTime();
+  const difference = eventTime-now;
+
+  if(difference >= 0 && difference <= 5*60*1000){
+   alert("⭐ Momo herinnert je: " + item.text + " begint bijna!");
+
+   item.reminded = true;
+   changed = true;
+  }
+ });
+
+ if(changed) saveAgenda();
 }
 
 /* WEER */
@@ -588,8 +696,8 @@ function notifications(){
  ${header()}${back()}
  <h1>🔔 Meldingen</h1>
  <div class="card">
-  <p>Je telefoonmeldingen zijn nog niet gekoppeld.</p>
-  <p>Deze webpagina kan niet zomaar WhatsApp-berichten of oproepen uitlezen.</p>
+  <p>Momo controleert herinneringen zolang de website openstaat.</p>
+  <p>WhatsApp-berichten en oproepen zijn nog niet gekoppeld.</p>
  </div>`;
 }
 
@@ -645,6 +753,9 @@ setInterval(()=>{
 
 /* START */
 home();
+
+checkReminders();
+reminderTimer = setInterval(checkReminders,15000);
 </script>
 </body>
 </html>
