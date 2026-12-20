@@ -9,27 +9,33 @@
 
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+
 body{
  margin:0;background:#e9edf3;min-height:100vh;
  display:flex;align-items:center;justify-content:center;
  font-family:Arial,sans-serif;color:#252b3b
 }
+
 .device{
  width:min(96vw,520px);aspect-ratio:1;
  background:#fff;border-radius:34%;
  display:flex;align-items:center;justify-content:center;
  box-shadow:0 15px 40px #0003;position:relative
 }
+
 .screen{
  width:78%;height:78%;border:7px solid #252b3b;
  border-radius:50%;overflow:hidden;background:#f5f7fb;
  position:relative
 }
+
 #view{
  height:100%;overflow-y:auto;padding:17px;
  scrollbar-width:none;touch-action:pan-y
 }
+
 #view::-webkit-scrollbar{display:none}
+
 .top{display:flex;justify-content:space-between;font-size:11px}
 .clock{text-align:center;font-size:36px;font-weight:bold;margin-top:12px}
 .date{text-align:center;font-size:11px;margin:4px 0 12px}
@@ -37,44 +43,63 @@ body{
 h1{font-size:20px;margin:9px 0}
 h2{font-size:15px;margin:9px 0}
 p{font-size:12px;line-height:1.45}
+
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
 .tile,.card{
  border:0;background:white;border-radius:15px;padding:11px;
  box-shadow:0 2px 8px #0001;color:inherit
 }
+
 .tile{font-size:12px;min-height:65px}
 .tile span{display:block;font-size:22px;margin-bottom:5px}
 button{font-family:inherit;cursor:pointer}
+
 .back{
  border:0;border-radius:20px;padding:8px 13px;
  background:#e2e8f3;margin:8px 0
 }
+
 .action{
  border:0;border-radius:20px;padding:10px 15px;
  background:#657fe7;color:white;margin:5px 0
 }
+
+.danger{
+ border:0;border-radius:20px;padding:9px 13px;
+ background:#fce5e5;color:#a52c2c;margin:5px 0
+}
+
 button:disabled{opacity:.5;cursor:wait}
+
 input,textarea{
  width:100%;padding:10px;border:1px solid #d5dbea;
  border-radius:12px;margin:5px 0;font:inherit
 }
+
 .chat{
  padding:10px;background:white;border-radius:12px;
- margin:7px 0;font-size:12px;overflow-wrap:anywhere
+ margin:7px 0;font-size:12px;overflow-wrap:anywhere;
+ white-space:pre-wrap;line-height:1.5
 }
+
 .mic{
  display:block;margin:10px auto;width:55px;height:55px;
  border:0;border-radius:50%;background:#657fe7;
  color:white;font-size:23px
 }
+
 .small{text-align:center;font-size:10px;color:#7a8292}
+
 .setting{display:flex;align-items:center;justify-content:space-between;gap:8px}
+
 #screen.night{background:#171d2d;color:white}
 #screen.night .tile,
 #screen.night .card,
 #screen.night .chat{background:#293249;color:white}
 #screen.night input{background:#293249;color:white}
 #screen.night .back{background:#39445d;color:white}
+#screen.night .danger{background:#583434;color:#fff}
 </style>
 </head>
 
@@ -86,9 +111,14 @@ input,textarea{
 </div>
 
 <script>
-/* MOMO AI VERBINDING */
+/* MOMO AI */
 const MOMO_API_URL =
  "https://momo-ai.paulienbellen.workers.dev";
+
+/* GEHEUGEN OP DIT TOESTEL */
+const CHAT_STORAGE_KEY = "momo-chat-history";
+const MAX_SAVED_MESSAGES = 30;
+const MAX_MESSAGES_TO_SEND = 12;
 
 const view = document.getElementById("view");
 const screen = document.getElementById("screen");
@@ -99,12 +129,47 @@ let recognition = null;
 let listening = false;
 let sending = false;
 
+/* CHATGESCHIEDENIS LADEN */
+let chatHistory = [];
+
+try {
+ const savedChat = JSON.parse(
+  localStorage.getItem(CHAT_STORAGE_KEY) || "[]"
+ );
+
+ if (Array.isArray(savedChat)) {
+  chatHistory = savedChat.filter(message =>
+   message &&
+   ["user","assistant"].includes(message.role) &&
+   typeof message.content === "string"
+  ).slice(-MAX_SAVED_MESSAGES);
+ }
+} catch(error) {
+ console.error("Chatgeheugen kon niet worden geladen:",error);
+ chatHistory = [];
+}
+
+/* AGENDA LADEN */
 let agenda = [];
+
 try {
  agenda = JSON.parse(localStorage.getItem("momo-agenda") || "[]");
  if (!Array.isArray(agenda)) agenda = [];
 } catch {
  agenda = [];
+}
+
+function saveChat(){
+ try {
+  chatHistory = chatHistory.slice(-MAX_SAVED_MESSAGES);
+
+  localStorage.setItem(
+   CHAT_STORAGE_KEY,
+   JSON.stringify(chatHistory)
+  );
+ } catch(error) {
+  console.error("Chatgeheugen kon niet worden bewaard:",error);
+ }
 }
 
 function clock(){
@@ -191,11 +256,7 @@ function assistant(){
  <h1>💬 Praat met Momo</h1>
  <div class="face">◕ᴗ◕</div>
 
- <div id="messages">
-  <div class="chat">
-   Momo: Hallo! Ik ben er. Wat wil je weten?
-  </div>
- </div>
+ <div id="messages"></div>
 
  <input id="question"
   placeholder="Typ hier je bericht..."
@@ -203,6 +264,10 @@ function assistant(){
 
  <button class="action" id="sendButton" onclick="send()">
   Versturen
+ </button>
+
+ <button class="danger" onclick="clearMemory()">
+  🗑️ Geheugen wissen
  </button>
 
  <button class="mic" id="mic" onclick="toggleMic()">
@@ -216,7 +281,10 @@ function assistant(){
   Je microfoon start alleen wanneer je op de knop drukt.
  </p>
  <p class="small">⭐ Verbinding via Momo AI</p>
+ <p class="small">🧠 Chatgeheugen op dit toestel</p>
  `;
+
+ renderChat();
 
  document.getElementById("question")
   .addEventListener("keydown", e => {
@@ -224,6 +292,27 @@ function assistant(){
   });
 }
 
+/* CHAT WEERGEVEN */
+function renderChat(){
+ const box = document.getElementById("messages");
+ if(!box) return;
+
+ box.innerHTML = "";
+
+ if(chatHistory.length === 0){
+  addMessage("Momo","Hallo! Ik ben er. Wat wil je weten?");
+  return;
+ }
+
+ chatHistory.forEach(message => {
+  addMessage(
+   message.role === "user" ? "Jij" : "Momo",
+   message.content
+  );
+ });
+}
+
+/* BERICHT TOEVOEGEN */
 function addMessage(name,text){
  const box = document.getElementById("messages");
  if(!box) return;
@@ -236,7 +325,33 @@ function addMessage(name,text){
  view.scrollTop = view.scrollHeight;
 }
 
-/* ECHTE AI-AANROEP */
+/* GEHEUGEN WISSEN */
+function clearMemory(){
+ if(sending){
+  alert("Wacht even tot Momo klaar is met antwoorden.");
+  return;
+ }
+
+ const confirmed = confirm(
+  "Wil je echt alle opgeslagen gesprekken met Momo wissen?"
+ );
+
+ if(!confirmed) return;
+
+ chatHistory = [];
+
+ try {
+  localStorage.removeItem(CHAT_STORAGE_KEY);
+ } catch(error) {
+  console.error("Geheugen wissen mislukt:",error);
+ }
+
+ renderChat();
+
+ alert("Momo's chatgeheugen is gewist! 🧠");
+}
+
+/* ECHTE AI-AANROEP MET CHATGESCHIEDENIS */
 async function send(){
  const input = document.getElementById("question");
  const button = document.getElementById("sendButton");
@@ -247,6 +362,7 @@ async function send(){
  if(!question) return;
 
  input.value = "";
+
  addMessage("Jij",question);
 
  sending = true;
@@ -257,34 +373,66 @@ async function send(){
  typing.textContent = "Momo denkt na...";
  typing.id = "momo-typing";
 
- document.getElementById("messages").appendChild(typing);
+ const messagesBox = document.getElementById("messages");
+
+ if(messagesBox){
+  messagesBox.appendChild(typing);
+  view.scrollTop = view.scrollHeight;
+ }
 
  try {
+  // Vorige gesprekken plus de nieuwe vraag meesturen.
+  const messagesToSend = [
+   ...chatHistory,
+   {
+    role:"user",
+    content:question
+   }
+  ].slice(-MAX_MESSAGES_TO_SEND);
+
   const response = await fetch(MOMO_API_URL,{
    method:"POST",
    headers:{
     "Content-Type":"application/json"
    },
    body:JSON.stringify({
-    question:question
+    messages:messagesToSend
    })
   });
 
-  const data = await response.json();
+  let data;
+
+  try {
+   data = await response.json();
+  } catch {
+   throw new Error("Cloudflare stuurde geen geldige JSON terug.");
+  }
 
   const oldTyping = document.getElementById("momo-typing");
   if(oldTyping) oldTyping.remove();
 
   if(!response.ok){
-   throw new Error(data.error || "De AI gaf een foutmelding.");
+   throw new Error(
+    data.error || "De AI gaf een foutmelding (" + response.status + ")."
+   );
   }
 
-  if(typeof data.answer !== "string"){
+  if(typeof data.answer !== "string" || !data.answer.trim()){
    throw new Error("Geen geldig AI-antwoord ontvangen.");
   }
 
-  addMessage("Momo",data.answer);
-  speak(data.answer);
+  const answer = data.answer.trim();
+
+  // Bewaar alleen gesprekken waarop de AI antwoordde.
+  chatHistory.push(
+   {role:"user",content:question},
+   {role:"assistant",content:answer}
+  );
+
+  saveChat();
+
+  addMessage("Momo",answer);
+  speak(answer);
 
  } catch(error) {
   const oldTyping = document.getElementById("momo-typing");
@@ -294,11 +442,12 @@ async function send(){
 
   addMessage(
    "Momo",
-   "Oei! Ik kan mijn AI momenteel niet bereiken. Controleer mijn verbinding."
+   "Oei! Ik kan mijn AI momenteel niet bereiken. Probeer het straks opnieuw."
   );
 
  } finally {
   sending = false;
+
   if(button) button.disabled = false;
  }
 }
@@ -316,6 +465,7 @@ function speak(text){
  utterance.volume = 0.85;
 
  const voices = window.speechSynthesis.getVoices();
+
  const voice = voices.find(v =>
   v.lang.toLowerCase().startsWith("nl")
  );
@@ -579,7 +729,7 @@ function settings(){
  <div class="card">
   <h2>📱 Over Momo</h2>
   <p>Momo Mobile - telefoonversie.</p>
-  <p>Je agenda wordt lokaal op dit toestel bewaard.</p>
+  <p>Je agenda en chatgeschiedenis worden lokaal op dit toestel bewaard.</p>
  </div>`;
 }
 
